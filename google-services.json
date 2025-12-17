@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "504453548392",
+    "project_id": "movil-fbc44",
+    "storage_bucket": "movil-fbc44.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:504453548392:android:a257761c016a53f54feedd",
+        "android_client_info": {
+          "package_name": "com.example.practicasonidosimagenes"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBzqChDNj8w8yItC0oqkdETeqRngvHNddk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
