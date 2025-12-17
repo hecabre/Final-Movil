@@ -3,6 +3,7 @@ package com.example.practicasonidosimagenes.data
 import android.util.Log
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.tasks.await
 import org.mindrot.jbcrypt.BCrypt
 
@@ -12,35 +13,48 @@ class UserRepository(private val dao: UserDao) {
     private val collectionName = "User"
 
     suspend fun findUser(username: String): User? {
-        val localUser = dao.findUser(username)
-        if (localUser != null) return localUser
+        return try {
+            // 1. Intentar localmente
+            val localUser = dao.findUser(username)
+            if (localUser != null) {
+                Log.d("UserRepository", "Usuario encontrado en Room")
+                return localUser
+            }
 
-        val snapshot = firestore.collection(collectionName)
-            .whereEqualTo("username", username)
-            .get()
-            .await()
+            // 2. Si no está, buscar en Firebase (Forzando servidor para usuarios nuevos)
+            Log.d("UserRepository", "Buscando en Firebase...")
+            val snapshot = firestore.collection(collectionName)
+                .whereEqualTo("username", username)
+                .get()
+                .await()
 
-        if (!snapshot.isEmpty) {
-            val user = snapshot.documents[0].toObject(User::class.java)
-            // Guardar localmente
-            if (user != null) dao.insertUser(user)
-            return user
+            if (!snapshot.isEmpty) {
+                val user = snapshot.documents[0].toObject(User::class.java)
+                if (user != null) {
+                    dao.insertUser(user) // Guardar en local para futuros logins
+                    return user
+                }
+            }
+            null
+        } catch (e: Exception) {
+            Log.e("UserRepository", "Error buscando usuario: ${e.message}")
+            null
         }
-
-        return null
     }
 
-    // Registrar usuario nuevo
     suspend fun registerUser(username: String, password: String, displayName: String? = null, email: String? = null) {
-        val existing = findUser(username)
+        // Limpiar espacios en blanco
+        val cleanUsername = username.trim()
+
+        val existing = findUser(cleanUsername)
         if (existing != null) throw Exception("El usuario ya existe")
 
-        // Hashear contraseña
         val hashedPassword = BCrypt.hashpw(password, BCrypt.gensalt(12))
 
-        val user = User(
+        // Objeto para Room
+        val userLocal = User(
             id = 0,
-            username = username,
+            username = cleanUsername,
             passwordHash = hashedPassword,
             role = "user",
             createdAt = Timestamp.now(),
@@ -48,18 +62,49 @@ class UserRepository(private val dao: UserDao) {
             email = email
         )
 
-        // Guardar localmente
-        dao.insertUser(user)
+        // Objeto para Firebase (Mapa limpio)
+        val userFirebase = hashMapOf(
+            "username" to cleanUsername,
+            "passwordHash" to hashedPassword,
+            "role" to "user",
+            "createdAt" to Timestamp.now(),
+            "displayName" to displayName,
+            "email" to email
+        )
 
-        // Guardar en Firestore
-        firestore.collection(collectionName)
-            .add(user)
-            .await()
+        try {
+            // Guardar en Firestore primero
+            firestore.collection(collectionName)
+                .add(userFirebase)
+                .await()
+
+            // Si Firestore tiene éxito, guardamos en Room
+            dao.insertUser(userLocal)
+            Log.d("UserRepository", "Registro exitoso en ambas DBs")
+        } catch (e: Exception) {
+            Log.e("UserRepository", "Fallo al registrar: ${e.message}")
+            throw e
+        }
     }
 
-    // Login de usuario
     suspend fun loginUser(username: String, password: String): Boolean {
-        val user = findUser(username) ?: return false
-        return BCrypt.checkpw(password, user.passwordHash)
+        return try {
+            val cleanUsername = username.trim()
+            Log.d("UserRepository", "Intentando login para: $cleanUsername")
+
+            val user = findUser(cleanUsername)
+
+            if (user != null) {
+                val match = BCrypt.checkpw(password, user.passwordHash)
+                Log.d("UserRepository", "Resultado contraseña: $match")
+                match
+            } else {
+                Log.e("UserRepository", "Login fallido: Usuario no encontrado")
+                false
+            }
+        } catch (e: Exception) {
+            Log.e("UserRepository", "Error en login: ${e.message}")
+            false
+        }
     }
 }

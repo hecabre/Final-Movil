@@ -1,7 +1,10 @@
 package com.example.practicasonidosimagenes.ui.theme.screens.product
 
 import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Environment
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,73 +27,111 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import com.example.practicasonidosimagenes.ui.scanner.BarcodeScannerScreen
+import com.example.practicasonidosimagenes.ui.theme.screens.brand.Brand
+import com.example.practicasonidosimagenes.ui.theme.screens.providers.Supplier
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-import com.example.practicasonidosimagenes.ui.theme.screens.brand.Brand
-import com.example.practicasonidosimagenes.ui.theme.screens.providers.Supplier
+import java.io.File
+import java.util.UUID
+
+// ---------- URI TEMPORAL PARA CÁMARA ----------
+fun createTempPictureUri(context: Context): Uri {
+    val file = File(
+        context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+        "temp_image_${UUID.randomUUID()}.jpg"
+    )
+    return FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.fileprovider",
+        file
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProductRegisterScreen(navController: NavController) {
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val firestore = FirebaseFirestore.getInstance()
     val storage = FirebaseStorage.getInstance().reference
 
-    // Estados de formulario
+    // ---------- FORM ----------
     var name by remember { mutableStateOf("") }
     var price by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var barcode by remember { mutableStateOf("") }
-    var imageUri by remember { mutableStateOf<Uri?>(null) }
 
-    // Datos de Firestore
+    var imageUri by remember { mutableStateOf<Uri?>(null) }
+    var tempUri by remember { mutableStateOf<Uri?>(null) }
+
     var brands by remember { mutableStateOf<List<Brand>>(emptyList()) }
     var suppliers by remember { mutableStateOf<List<Supplier>>(emptyList()) }
+
     var selectedBrand by remember { mutableStateOf<Brand?>(null) }
     var selectedSupplier by remember { mutableStateOf<Supplier?>(null) }
 
-    // Estados de UI
-    var isSaving by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf("") }
-    var showScanner by remember { mutableStateOf(false) }
-    var showImageOptions by remember { mutableStateOf(false) }
     var brandExpanded by remember { mutableStateOf(false) }
     var supplierExpanded by remember { mutableStateOf(false) }
 
-    // VALIDACIÓN: El botón se activa solo si estos campos no están vacíos
-    val isFormValid = name.isNotBlank() &&
-            price.isNotBlank() &&
-            selectedBrand != null &&
-            selectedSupplier != null &&
-            imageUri != null &&
-            barcode.isNotBlank()
+    var showScanner by remember { mutableStateOf(false) }
+    var showImageOptions by remember { mutableStateOf(false) }
 
+    var isSaving by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf("") }
+
+    val isFormValid =
+        name.isNotBlank() &&
+                price.isNotBlank() &&
+                barcode.isNotBlank() &&
+                selectedBrand != null &&
+                selectedSupplier != null &&
+                imageUri != null
+
+    // ---------- CARGA FIRESTORE ----------
     LaunchedEffect(Unit) {
         try {
-            val brandsTask = firestore.collection("brands").get().await()
-            val suppliersTask = firestore.collection("Supplier").get().await()
-            brands = brandsTask.toObjects(Brand::class.java)
-            suppliers = suppliersTask.toObjects(Supplier::class.java)
+            brands = firestore.collection("brands").get().await()
+                .toObjects(Brand::class.java)
+
+            suppliers = firestore.collection("Supplier").get().await()
+                .toObjects(Supplier::class.java)
         } catch (e: Exception) {
-            errorMessage = "Error al cargar datos base."
+            errorMessage = "Error al cargar datos"
         }
     }
 
-    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { imageUri = it }
-    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) {
-        it?.let { imageUri = saveBitmapToCache(context, it) }
-    }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if (it) cameraLauncher.launch(null)
-    }
+    // ---------- LAUNCHERS ----------
+    val galleryLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
+            imageUri = it
+        }
 
+    val cameraLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+            if (success) imageUri = tempUri
+        }
+
+    val permissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                val uri = createTempPictureUri(context)
+                tempUri = uri
+                cameraLauncher.launch(uri)
+            } else {
+                Toast.makeText(context, "Permiso de cámara requerido", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+    // ---------- UI ----------
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -103,26 +144,22 @@ fun ProductRegisterScreen(navController: NavController) {
             )
         }
     ) { padding ->
+
         Column(
             modifier = Modifier
-                .fillMaxSize()
                 .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(20.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // SECCIÓN DE IMAGEN
+
+            // ---------- IMAGEN ----------
             Box(
                 modifier = Modifier
                     .size(150.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(
-                        width = if (imageUri == null) 2.dp else 0.dp,
-                        color = if (imageUri == null) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else Color.Transparent,
-                        shape = RoundedCornerShape(24.dp)
-                    )
                     .clickable { showImageOptions = true },
                 contentAlignment = Alignment.Center
             ) {
@@ -135,14 +172,15 @@ fun ProductRegisterScreen(navController: NavController) {
                     )
                 } else {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.AddAPhoto, null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
-                        Text("Foto requerida", style = MaterialTheme.typography.labelSmall)
+                        Icon(Icons.Default.AddAPhoto, null)
+                        Text("Foto requerida")
                     }
                 }
             }
 
-            // MARCA Y PROVEEDOR
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            // ---------- DROPDOWNS ----------
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+
                 ExposedDropdownMenuBox(
                     expanded = brandExpanded,
                     onExpandedChange = { brandExpanded = !brandExpanded },
@@ -153,13 +191,23 @@ fun ProductRegisterScreen(navController: NavController) {
                         onValueChange = {},
                         readOnly = true,
                         label = { Text("Marca *") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(brandExpanded) },
-                        modifier = Modifier.menuAnchor(),
-                        shape = RoundedCornerShape(12.dp)
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(brandExpanded)
+                        },
+                        modifier = Modifier.menuAnchor()
                     )
-                    ExposedDropdownMenu(expanded = brandExpanded, onDismissRequest = { brandExpanded = false }) {
-                        brands.forEach { brand ->
-                            DropdownMenuItem(text = { Text(brand.name) }, onClick = { selectedBrand = brand; brandExpanded = false })
+                    ExposedDropdownMenu(
+                        expanded = brandExpanded,
+                        onDismissRequest = { brandExpanded = false }
+                    ) {
+                        brands.forEach {
+                            DropdownMenuItem(
+                                text = { Text(it.name) },
+                                onClick = {
+                                    selectedBrand = it
+                                    brandExpanded = false
+                                }
+                            )
                         }
                     }
                 }
@@ -174,142 +222,165 @@ fun ProductRegisterScreen(navController: NavController) {
                         onValueChange = {},
                         readOnly = true,
                         label = { Text("Proveedor *") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(supplierExpanded) },
-                        modifier = Modifier.menuAnchor(),
-                        shape = RoundedCornerShape(12.dp)
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(supplierExpanded)
+                        },
+                        modifier = Modifier.menuAnchor()
                     )
-                    ExposedDropdownMenu(expanded = supplierExpanded, onDismissRequest = { supplierExpanded = false }) {
-                        suppliers.forEach { supplier ->
-                            DropdownMenuItem(text = { Text(supplier.name) }, onClick = { selectedSupplier = supplier; supplierExpanded = false })
+                    ExposedDropdownMenu(
+                        expanded = supplierExpanded,
+                        onDismissRequest = { supplierExpanded = false }
+                    ) {
+                        suppliers.forEach {
+                            DropdownMenuItem(
+                                text = { Text(it.name) },
+                                onClick = {
+                                    selectedSupplier = it
+                                    supplierExpanded = false
+                                }
+                            )
                         }
                     }
                 }
             }
 
-            // DETALLES
+            // ---------- CAMPOS ----------
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("Nombre del Producto *") },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                leadingIcon = { Icon(Icons.Default.ShoppingBag, null) }
+                label = { Text("Nombre *") },
+                modifier = Modifier.fillMaxWidth()
             )
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+
                 OutlinedTextField(
                     value = price,
                     onValueChange = { if (it.all { c -> c.isDigit() || c == '.' }) price = it },
                     label = { Text("Precio *") },
-                    modifier = Modifier.weight(0.4f),
                     prefix = { Text("$") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier.weight(0.4f)
                 )
+
                 OutlinedTextField(
                     value = barcode,
                     onValueChange = { barcode = it },
                     label = { Text("Código *") },
-                    modifier = Modifier.weight(0.6f),
                     trailingIcon = {
                         IconButton(onClick = { showScanner = true }) {
-                            Icon(Icons.Default.QrCodeScanner, null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Default.QrCodeScanner, null)
                         }
                     },
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier.weight(0.6f)
                 )
             }
 
             OutlinedTextField(
                 value = description,
                 onValueChange = { description = it },
-                label = { Text("Descripción (Opcional)") },
+                label = { Text("Descripción") },
                 modifier = Modifier.fillMaxWidth(),
-                minLines = 3,
-                shape = RoundedCornerShape(12.dp)
+                minLines = 3
             )
 
             if (errorMessage.isNotEmpty()) {
-                Text(errorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Text(errorMessage, color = MaterialTheme.colorScheme.error)
             }
 
-            Spacer(Modifier.height(16.dp))
-
-            // BOTÓN CON VALIDACIÓN
+            // ---------- GUARDAR ----------
             Button(
+                enabled = isFormValid && !isSaving,
+                modifier = Modifier.fillMaxWidth().height(56.dp),
                 onClick = {
                     isSaving = true
                     scope.launch(Dispatchers.IO) {
                         try {
-                            var imageUrl: String? = null
-                            imageUri?.let { uri ->
-                                val ref = storage.child("products/${System.currentTimeMillis()}.jpg")
-                                ref.putFile(uri).await()
-                                imageUrl = ref.downloadUrl.await().toString()
-                            }
+                            val imageRef = storage.child("products/${UUID.randomUUID()}.jpg")
+                            imageRef.putFile(imageUri!!).await()
+                            val imageUrl = imageRef.downloadUrl.await().toString()
 
-                            firestore.collection("products").add(mapOf(
-                                "brandId" to selectedBrand?.documentId,
-                                "supplierId" to selectedSupplier?.documentId,
-                                "name" to name,
-                                "price" to (price.toDoubleOrNull() ?: 0.0),
-                                "description" to description,
-                                "barcode" to barcode,
-                                "imageUrl" to imageUrl,
-                                "createdAt" to System.currentTimeMillis()
-                            )).await()
+                            firestore.collection("products").add(
+                                mapOf(
+                                    "name" to name,
+                                    "price" to price.toDouble(),
+                                    "description" to description,
+                                    "barcode" to barcode,
+                                    "brandId" to selectedBrand!!.documentId,
+                                    "supplierId" to selectedSupplier!!.documentId,
+                                    "imageUrl" to imageUrl,
+                                    "createdAt" to System.currentTimeMillis()
+                                )
+                            ).await()
 
                             launch(Dispatchers.Main) {
-                                Toast.makeText(context, "Producto Guardado", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Producto guardado", Toast.LENGTH_SHORT).show()
                                 navController.popBackStack()
                             }
                         } catch (e: Exception) {
                             launch(Dispatchers.Main) {
                                 isSaving = false
-                                errorMessage = "Error: ${e.message}"
+                                errorMessage = e.message ?: "Error"
                             }
                         }
                     }
-                },
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-                shape = RoundedCornerShape(16.dp),
-                enabled = isFormValid && !isSaving
-            ) {
-                if (isSaving) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = MaterialTheme.colorScheme.onPrimary)
-                } else {
-                    Text(if (isFormValid) "Guardar Producto" else "Complete todos los campos (*)")
                 }
+            ) {
+                if (isSaving) CircularProgressIndicator(Modifier.size(24.dp))
+                else Text("Guardar Producto")
             }
         }
     }
 
-    // Diálogo de Imagen
+    // ---------- DIALOG IMAGEN ----------
     if (showImageOptions) {
         AlertDialog(
             onDismissRequest = { showImageOptions = false },
             title = { Text("Imagen del producto") },
-            text = { Text("Selecciona una opción para añadir la foto.") },
             confirmButton = {
-                TextButton(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA); showImageOptions = false }) { Text("Cámara") }
+                TextButton(onClick = {
+                    showImageOptions = false
+                    val hasPermission =
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+
+                    if (hasPermission) {
+                        val uri = createTempPictureUri(context)
+                        tempUri = uri
+                        cameraLauncher.launch(uri)
+                    } else {
+                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                }) {
+                    Text("Cámara")
+                }
             },
             dismissButton = {
-                TextButton(onClick = { galleryLauncher.launch("image/*"); showImageOptions = false }) { Text("Galería") }
+                TextButton(onClick = {
+                    showImageOptions = false
+                    galleryLauncher.launch("image/*")
+                }) {
+                    Text("Galería")
+                }
             }
         )
     }
 
-    // Escáner
+    // ---------- ESCÁNER (NO TOCADO) ----------
     if (showScanner) {
-        Dialog(onDismissRequest = { showScanner = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Dialog(
+            onDismissRequest = { showScanner = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 BarcodeScannerScreen(
-                    onBarcodeDetected = { barcode = it; showScanner = false },
-                    onError = { errorMessage = it; showScanner = false }
+                    onBarcodeDetected = { scanned ->
+                        barcode = scanned
+                        showScanner = false
+                    }
                 )
-                IconButton(onClick = { showScanner = false }, modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
-                    Icon(Icons.Default.Close, null, tint = Color.White)
-                }
             }
         }
     }

@@ -136,7 +136,10 @@ fun LoginScreen(
             Button(
                 onClick = {
                     isLoggingIn = true
-                    vm.login(username, password) { isValid, isNew ->
+                    vm.login(username, password
+
+
+                    ) { isValid, isNew ->
                         isLoggingIn = false
                         when {
                             isNew -> navController.navigate("register") {
